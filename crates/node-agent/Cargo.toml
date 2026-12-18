@@ -1,0 +1,13 @@
+[package]
+name = "node-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clor-core = { path = "../clor-core" }
+node-registry = { path = "../node-registry" }
+transport = { path = "../transport" }
+futures-util.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true }

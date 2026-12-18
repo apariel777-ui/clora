@@ -1,0 +1,17 @@
+[package]
+name = "transport"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clor-core = { path = "../clor-core" }
+async-trait.workspace = true
+futures-core.workspace = true
+prost.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tonic.workspace = true
+
+[build-dependencies]
+tonic-build.workspace = true
+protoc-bin-vendored.workspace = true

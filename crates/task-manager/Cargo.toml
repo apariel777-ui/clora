@@ -1,0 +1,9 @@
+[package]
+name = "task-manager"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clor-core = { path = "../clor-core" }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }

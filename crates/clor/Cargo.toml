@@ -1,0 +1,20 @@
+[package]
+name = "clor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clor-core = { path = "../clor-core" }
+node-registry = { path = "../node-registry" }
+partitioner = { path = "../partitioner" }
+scheduler = { path = "../scheduler" }
+task-manager = { path = "../task-manager" }
+aggregator = { path = "../aggregator" }
+transport = { path = "../transport" }
+simulator = { path = "../simulator" }
+node-agent = { path = "../node-agent" }
+futures-util.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true }
+tracing.workspace = true
+tracing-subscriber.workspace = true

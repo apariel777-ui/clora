@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/clor-core",
+    "crates/node-registry",
+    "crates/partitioner",
+    "crates/scheduler",
+    "crates/task-manager",
+    "crates/aggregator",
+    "crates/transport",
+    "crates/node-agent",
+    "crates/simulator",
+    "crates/clor",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+async-trait = "0.1"
+futures-core = "0.3"
+futures-util = "0.3"
+prost = "0.13"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tonic = "0.12"
+tonic-build = "0.12"
+protoc-bin-vendored = "3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

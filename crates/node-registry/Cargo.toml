@@ -1,0 +1,10 @@
+[package]
+name = "node-registry"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clor-core = { path = "../clor-core" }
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }

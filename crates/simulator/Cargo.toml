@@ -1,0 +1,14 @@
+[package]
+name = "simulator"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clor-core = { path = "../clor-core" }
+node-agent = { path = "../node-agent" }
+node-registry = { path = "../node-registry" }
+transport = { path = "../transport" }
+async-trait.workspace = true
+futures-core.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true }

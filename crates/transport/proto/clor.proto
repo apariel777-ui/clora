@@ -1,0 +1,126 @@
+syntax = "proto3";
+
+package clor.v1;
+
+// Wire contract between CLOR and participating nodes. V0.1 generates the Tonic
+// client/server scaffolding and message conversions; it executes on the in-process
+// transport. Production network execution, TLS and authentication are later milestones.
+
+service ClorControl {
+  rpc RegisterNode(RegisterNodeRequest) returns (RegisterNodeResponse);
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  rpc ReportUpdate(TaskUpdate) returns (UpdateAck);
+  rpc SubmitResult(TaskResultMessage) returns (ResultAck);
+}
+
+service NodeExecutor {
+  rpc AssignTask(TaskAssignmentMessage) returns (TaskAck);
+  rpc CancelTask(CancelTaskRequest) returns (TaskAck);
+}
+
+message ResourceVector {
+  uint32 cpu_cores = 1;
+  uint32 gpu_count = 2;
+  uint64 gpu_memory_mb = 3;
+  uint64 memory_mb = 4;
+  uint64 storage_mb = 5;
+  uint64 network_mbps = 6;
+}
+
+message HardwareCapabilitiesMessage {
+  ResourceVector total = 1;
+  string cpu_model = 2;
+  map<string, string> labels = 3;
+}
+
+message RegisterNodeRequest {
+  string auth_token = 1;
+  string name = 2;
+  HardwareCapabilitiesMessage capabilities = 3;
+}
+
+message RegisterNodeResponse {
+  string node_id = 1;
+  uint64 heartbeat_interval_ms = 2;
+}
+
+message HeartbeatRequest {
+  string auth_token = 1;
+  string node_id = 2;
+  ResourceVector available = 3;
+}
+
+message HeartbeatResponse {
+  bool acknowledged = 1;
+}
+
+enum TaskPriority {
+  TASK_PRIORITY_LOW = 0;
+  TASK_PRIORITY_NORMAL = 1;
+  TASK_PRIORITY_HIGH = 2;
+  TASK_PRIORITY_CRITICAL = 3;
+}
+
+message TaskAssignmentMessage {
+  string auth_token = 1;
+  string task_id = 2;
+  string workload_id = 3;
+  string label = 4;
+  uint32 sequence = 5;
+  uint32 attempt = 6;
+  string node_id = 7;
+  string operation_json = 8;
+  repeated string dependency_ids = 9;
+  repeated string input_values_json = 10;
+  ResourceVector requirements = 11;
+  uint64 timeout_ms = 12;
+  TaskPriority priority = 13;
+}
+
+message TaskAck {
+  bool accepted = 1;
+  string message = 2;
+}
+
+message CancelTaskRequest {
+  string auth_token = 1;
+  string task_id = 2;
+  uint32 attempt = 3;
+}
+
+message TaskUpdate {
+  string auth_token = 1;
+  string task_id = 2;
+  uint32 attempt = 3;
+  string node_id = 4;
+  string state = 5;
+  string detail = 6;
+}
+
+message UpdateAck {
+  bool acknowledged = 1;
+}
+
+message ExecutionMetadataMessage {
+  string node_id = 1;
+  uint32 attempt = 2;
+  uint64 execution_ms = 3;
+  bool isolated = 4;
+  string detail = 5;
+}
+
+message TaskResultMessage {
+  string auth_token = 1;
+  string task_id = 2;
+  uint32 sequence = 3;
+  uint32 attempt = 4;
+  string node_id = 5;
+  string value_json = 6;
+  ExecutionMetadataMessage metadata = 7;
+}
+
+message ResultAck {
+  bool accepted = 1;
+  bool duplicate = 2;
+  string message = 3;
+}

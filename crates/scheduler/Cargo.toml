@@ -1,0 +1,9 @@
+[package]
+name = "scheduler"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clor-core = { path = "../clor-core" }
+node-registry = { path = "../node-registry" }
+thiserror.workspace = true
