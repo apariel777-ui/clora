@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_stream::wrappers::ReceiverStream;
-use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
+use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
 use tracing::{info, warn};
 use transport::proto;
 use transport::{
@@ -30,6 +30,10 @@ pub struct NodeConfig {
     pub heartbeat_interval: Duration,
     /// PEM-encoded CA certificate used to verify the coordinator's TLS certificate.
     pub tls_ca_pem: String,
+    /// PEM-encoded client certificate presented to the coordinator (mTLS).
+    pub tls_client_cert_pem: String,
+    /// PEM-encoded private key for the client certificate.
+    pub tls_client_key_pem: String,
     pub limits: Limits,
 }
 
@@ -48,6 +52,8 @@ impl NodeConfig {
             policy: NodePolicy::deterministic(),
             heartbeat_interval: Duration::from_millis(500),
             tls_ca_pem: String::new(),
+            tls_client_cert_pem: String::new(),
+            tls_client_key_pem: String::new(),
             limits: Limits::default(),
         }
     }
@@ -64,6 +70,16 @@ impl NodeConfig {
 
     pub fn with_tls_ca_pem(mut self, ca_pem: impl Into<String>) -> Self {
         self.tls_ca_pem = ca_pem.into();
+        self
+    }
+
+    pub fn with_tls_client_identity(
+        mut self,
+        cert_pem: impl Into<String>,
+        key_pem: impl Into<String>,
+    ) -> Self {
+        self.tls_client_cert_pem = cert_pem.into();
+        self.tls_client_key_pem = key_pem.into();
         self
     }
 
@@ -114,8 +130,20 @@ impl NodeRuntime {
                 "a TLS CA certificate is required to connect to the coordinator".to_owned(),
             )));
         }
+        if self.config.tls_client_cert_pem.trim().is_empty()
+            || self.config.tls_client_key_pem.trim().is_empty()
+        {
+            return Err(SessionEnd::Fatal(AgentError::Rejected(
+                "a TLS client certificate and key are required for mutual TLS".to_owned(),
+            )));
+        }
+        let identity = Identity::from_pem(
+            self.config.tls_client_cert_pem.clone(),
+            self.config.tls_client_key_pem.clone(),
+        );
         let tls = ClientTlsConfig::new()
-            .ca_certificate(Certificate::from_pem(self.config.tls_ca_pem.clone()));
+            .ca_certificate(Certificate::from_pem(self.config.tls_ca_pem.clone()))
+            .identity(identity);
         let channel = Endpoint::from_shared(self.config.coordinator_url.clone())
             .map_err(|err| SessionEnd::Fatal(AgentError::Rejected(err.to_string())))?
             .tls_config(tls)

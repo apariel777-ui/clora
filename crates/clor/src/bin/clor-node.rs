@@ -13,6 +13,8 @@ struct Options {
     connect: String,
     token: String,
     tls_ca: Option<String>,
+    tls_cert: Option<String>,
+    tls_key: Option<String>,
     name: String,
     cpu: u32,
     gpu: u32,
@@ -33,6 +35,8 @@ impl Default for Options {
             connect: "https://127.0.0.1:50051".to_owned(),
             token: "clor-local-token".to_owned(),
             tls_ca: None,
+            tls_cert: None,
+            tls_key: None,
             name: "worker".to_owned(),
             cpu: 4,
             gpu: 0,
@@ -65,6 +69,8 @@ fn parse_args() -> Result<Options, String> {
             "--connect" => options.connect = value("--connect")?,
             "--token" => options.token = value("--token")?,
             "--tls-ca" => options.tls_ca = Some(value("--tls-ca")?),
+            "--tls-cert" => options.tls_cert = Some(value("--tls-cert")?),
+            "--tls-key" => options.tls_key = Some(value("--tls-key")?),
             "--name" => options.name = value("--name")?,
             "--cpu" => options.cpu = parse_u64("--cpu", value("--cpu")?)? as u32,
             "--gpu" => options.gpu = parse_u64("--gpu", value("--gpu")?)? as u32,
@@ -99,7 +105,8 @@ fn parse_args() -> Result<Options, String> {
             "--duplicate-results" => options.duplicate_results = true,
             "--help" | "-h" => {
                 println!(
-                    "clor-node --connect URL --tls-ca FILE [--token TOKEN] [--name NAME]\n\
+                                         "clor-node --connect URL --tls-ca FILE --tls-cert FILE --tls-key FILE\n\
+                     [--token TOKEN] [--name NAME]\n\
                      [--cpu N] [--memory-mb N] [--gpu N] [--gpu-memory-mb N]\n\
                      [--storage-mb N] [--network-mbps N] [--heartbeat-ms MS]\n\
                      [--default-delay-ms MS] [--delay LABEL=MS]... [--duplicate-results]"
@@ -117,6 +124,9 @@ fn parse_args() -> Result<Options, String> {
     }
     if options.tls_ca.is_none() {
         return Err("--tls-ca FILE is required to verify the coordinator".to_owned());
+    }
+    if options.tls_cert.is_none() || options.tls_key.is_none() {
+        return Err("--tls-cert FILE and --tls-key FILE are required for mutual TLS".to_owned());
     }
     Ok(options)
 }
@@ -170,6 +180,26 @@ async fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(1);
         }
     };
+    let cert_pem = match read_pem_file(
+        Path::new(options.tls_cert.as_deref().unwrap_or_default()),
+        MAX_PEM_BYTES,
+    ) {
+        Ok(pem) => pem,
+        Err(err) => {
+            eprintln!("clor-node '{}': {err}", options.name);
+            return std::process::ExitCode::from(1);
+        }
+    };
+    let key_pem = match read_pem_file(
+        Path::new(options.tls_key.as_deref().unwrap_or_default()),
+        MAX_PEM_BYTES,
+    ) {
+        Ok(pem) => pem,
+        Err(err) => {
+            eprintln!("clor-node '{}': {err}", options.name);
+            return std::process::ExitCode::from(1);
+        }
+    };
     let config = NodeConfig::new(
         options.connect.clone(),
         options.token.clone(),
@@ -178,6 +208,7 @@ async fn main() -> std::process::ExitCode {
     )
     .with_policy(policy)
     .with_tls_ca_pem(ca_pem)
+    .with_tls_client_identity(cert_pem, key_pem)
     .with_heartbeat_interval(Duration::from_millis(options.heartbeat_ms));
 
     println!(

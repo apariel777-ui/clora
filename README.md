@@ -57,8 +57,11 @@ CLOR runs a Tonic gRPC server (`ClorControl`). Each node-agent process is a gRPC
 
 TLS and limits:
 
-- Every connection uses TLS. The coordinator serves a certificate and key; each node verifies the coordinator against a CA certificate with `--tls-ca`. A node that does not trust the CA cannot connect.
-- `--write-tls DIR` generates a local CA (`ca.pem`), server certificate (`server.crt`) and private key (`server.key`). Keep `server.key` private and never commit it.
+- Every connection uses mutual TLS (mTLS). The coordinator serves a certificate and key and verifies the node's client certificate against a CA (`--tls-ca`). Each node verifies the coordinator against the same CA and presents its own client certificate and key (`--tls-cert`, `--tls-key`). A node that does not trust the CA or has no valid client certificate cannot connect.
+- `--write-tls DIR` generates a local CA (`ca.pem`, `ca.key`), server certificate (`server.crt`, `server.key`) and node certificate (`node.crt`, `node.key`). Add `--tls-san HOST_OR_IP` (repeatable, comma-separated) to include extra DNS names or IP addresses in the server certificate for remote nodes.
+- Private keys (`ca.key`, `server.key`, `node.key`) are created with mode 0600 on Unix. `--write-tls` never overwrites existing files; use a fresh directory to generate new material. Keep `ca.key` protected: it can issue node certificates. Use `transport::tls::issue_node_tls` with the CA certificate and key to issue one certificate per node.
+- The CA is valid for 10 years. Server and node certificates are valid for 1 year and start 5 minutes in the past to allow small clock skew. Regenerate the certificates before they expire.
+- The local CA only signs leaf certificates (path length 0).
 - Strict limits are checked on both sides. Defaults: 1 MiB maximum gRPC message, 256 KiB maximum task payload (inputs and operation, or one result), 64-character node names, 256-character other text fields, and at most 256 CPU cores, 16 GPUs, 1 TiB GPU memory, 1 TiB RAM, 100 TB storage and 1 Tbps network per node. Task timeouts must be between 1 ms and 1 hour.
 - The coordinator validates registration capabilities, heartbeats (reported availability must fit the registered capabilities) and result sizes. The node runtime validates every assignment before execution. Over-limit registrations are rejected; over-limit assignments and results become failed attempts.
 
@@ -78,22 +81,28 @@ First generate local TLS files (use a path outside the repository or an ignored 
 cargo run -p clor --bin clor-coordinator -- --write-tls ./tls
 ```
 
+For a coordinator that remote nodes reach, add their DNS names or IP addresses:
+
+```bash
+cargo run -p clor --bin clor-coordinator -- --write-tls ./tls --tls-san coordinator.example,10.0.0.5
+```
+
 Start the coordinator in one terminal:
 
 ```bash
-cargo run -p clor --bin clor-coordinator -- --listen 127.0.0.1:50051 --token clor-local-token --tls-cert ./tls/server.crt --tls-key ./tls/server.key --wait-nodes 2
+cargo run -p clor --bin clor-coordinator -- --listen 127.0.0.1:50051 --token clor-local-token --tls-cert ./tls/server.crt --tls-key ./tls/server.key --tls-ca ./tls/ca.pem --wait-nodes 2
 ```
 
 Start two node-agent processes in two more terminals:
 
 ```bash
-cargo run -p clor --bin clor-node -- --connect https://127.0.0.1:50051 --tls-ca ./tls/ca.pem --token clor-local-token --name worker-a --delay A=200 --delay B=450 --delay C=50 --delay D=350
-cargo run -p clor --bin clor-node -- --connect https://127.0.0.1:50051 --tls-ca ./tls/ca.pem --token clor-local-token --name worker-b --delay A=200 --delay B=450 --delay C=50 --delay D=350
+cargo run -p clor --bin clor-node -- --connect https://127.0.0.1:50051 --tls-ca ./tls/ca.pem --tls-cert ./tls/node.crt --tls-key ./tls/node.key --token clor-local-token --name worker-a --delay A=200 --delay B=450 --delay C=50 --delay D=350
+cargo run -p clor --bin clor-node -- --connect https://127.0.0.1:50051 --tls-ca ./tls/ca.pem --tls-cert ./tls/node.crt --tls-key ./tls/node.key --token clor-local-token --name worker-b --delay A=200 --delay B=450 --delay C=50 --delay D=350
 ```
 
 The coordinator waits until both node processes connect, runs tasks A, B, C and D, and prints the completion order, aggregation order and final result. The tasks finish in the order `C -> A -> D -> B` and CLOR rebuilds `A -> B -> C -> D` (`A|B|C|D`).
 
-Useful node flags: `--tls-ca FILE`, `--default-delay-ms MS`, `--duplicate-results`, `--cpu N`, `--memory-mb N`, `--gpu N`, `--gpu-memory-mb N`, `--heartbeat-ms MS`. Coordinator flags: `--tls-cert FILE`, `--tls-key FILE`, `--timeout-ms MS`, `--heartbeat-ms MS`, `--node-timeout-ms MS`, `--wait-nodes N`, `--listen ADDR`.
+Useful node flags: `--tls-ca FILE`, `--tls-cert FILE`, `--tls-key FILE`, `--default-delay-ms MS`, `--duplicate-results`, `--cpu N`, `--memory-mb N`, `--gpu N`, `--gpu-memory-mb N`, `--heartbeat-ms MS`. Coordinator flags: `--tls-cert FILE`, `--tls-key FILE`, `--tls-ca FILE`, `--write-tls DIR`, `--tls-san HOST_OR_IP`, `--timeout-ms MS`, `--heartbeat-ms MS`, `--node-timeout-ms MS`, `--wait-nodes N`, `--listen ADDR`.
 
 ### Simulated demo (V0.1)
 
@@ -130,6 +139,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 - A worker connects over TLS and completes the workload with the correct output.
 - A worker with an untrusted CA cannot complete the TLS handshake and never registers.
+- A worker with a client certificate from another CA fails mutual TLS and never registers.
 - Registration, capability reporting, heartbeats, task assignment, gRPC result delivery and plan-order output with two independent workers.
 - Worker process killed mid-task: the disconnect is detected, the node is marked offline, and its tasks are retried on the remaining worker.
 - Task timeouts over gRPC: timed-out attempts are cancelled and retried on another worker, and late results are ignored.
@@ -137,15 +147,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 - A worker with a wrong token is rejected and never registers.
 - A worker that exceeds resource limits is rejected and never registers.
 
-`crates/transport/tests/limits.rs` covers registration, availability, assignment and result limits, oversized assignment rejection, and local TLS material generation.
+`crates/transport/tests/limits.rs` covers registration, availability, assignment and result limits, oversized assignment rejection, local TLS material generation, node certificate issuance, private key permissions (0600), refusal to overwrite files, and empty PEM rejection.
 
 ## Boundaries
 
-Implemented: real gRPC coordinator/worker communication, TLS with CA verification, pre-shared token authentication, payload and resource limits, multi-process execution, heartbeat-based connection tracking, reconnection, cancellation on timeout, disconnect recovery and safe retry, plus all V0.1 orchestration behaviour.
+Implemented: real gRPC coordinator/worker communication, mutual TLS with CA verification and per-node certificate issuance from the saved CA key, pre-shared token authentication, payload and resource limits, multi-process execution, heartbeat-based connection tracking, reconnection, cancellation on timeout, disconnect recovery and safe retry, plus all V0.1 orchestration behaviour.
 
 Not implemented yet:
 
 - Real neural-network inference, model-weight loading, TFHE-rs, zero-knowledge proofs, DAO governance.
 - Per-node credentials or certificate revocation beyond the pre-shared token and local CA.
 - OS/container sandboxing for node execution. Node isolation is logical (owned inputs, panic boundary, separate process) and the coordinator enforces task deadlines, but a node process still has the permissions of its OS user.
-- Cross-machine deployment with public certificates. The local CA and `--write-tls` flow are intended for trusted local clusters; use your own CA and keep private keys protected before connecting remote hosts.
+- Cross-machine deployment with public certificates. The local CA and `--write-tls` flow are intended for trusted local clusters; use your own CA and keep the CA key and private keys protected before connecting remote hosts.

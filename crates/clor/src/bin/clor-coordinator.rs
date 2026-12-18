@@ -22,6 +22,8 @@ struct Options {
     wait_timeout_ms: u64,
     tls_cert: Option<String>,
     tls_key: Option<String>,
+    tls_ca: Option<String>,
+    tls_san: Vec<String>,
     write_tls: Option<String>,
 }
 
@@ -37,6 +39,8 @@ impl Default for Options {
             wait_timeout_ms: 30_000,
             tls_cert: None,
             tls_key: None,
+            tls_ca: None,
+            tls_san: Vec::new(),
             write_tls: None,
         }
     }
@@ -80,13 +84,25 @@ fn parse_args() -> Result<Options, String> {
             }
             "--tls-cert" => options.tls_cert = Some(value("--tls-cert")?),
             "--tls-key" => options.tls_key = Some(value("--tls-key")?),
+            "--tls-ca" => options.tls_ca = Some(value("--tls-ca")?),
+            "--tls-san" => {
+                let raw = value("--tls-san")?;
+                for san in raw.split(',') {
+                    let san = san.trim();
+                    if san.is_empty() {
+                        return Err("--tls-san contains an empty name".to_owned());
+                    }
+                    options.tls_san.push(san.to_owned());
+                }
+            }
             "--write-tls" => options.write_tls = Some(value("--write-tls")?),
             "--help" | "-h" => {
                 println!(
-                    "clor-coordinator --tls-cert FILE --tls-key FILE [--listen ADDR]\n\
+                                         "clor-coordinator --tls-cert FILE --tls-key FILE --tls-ca FILE [--listen ADDR]\n\
                      [--token TOKEN] [--wait-nodes N] [--heartbeat-ms MS]\n\
                      [--node-timeout-ms MS] [--timeout-ms MS] [--wait-timeout-ms MS]\n\
-                     clor-coordinator --write-tls DIR   (generate a local CA, server cert and key)"
+                     clor-coordinator --write-tls DIR [--tls-san HOST_OR_IP]...\n\
+                     (generate a local CA, server cert and key, and node cert and key)"
                 );
                 std::process::exit(0);
             }
@@ -102,9 +118,10 @@ fn parse_args() -> Result<Options, String> {
     if options.token.is_empty() {
         return Err("--token must not be empty".to_owned());
     }
-    if options.tls_cert.is_none() || options.tls_key.is_none() {
+    if options.tls_cert.is_none() || options.tls_key.is_none() || options.tls_ca.is_none() {
         return Err(
-            "--tls-cert and --tls-key are required; generate them with --write-tls DIR".to_owned(),
+            "--tls-cert, --tls-key and --tls-ca are required; generate them with --write-tls DIR"
+                .to_owned(),
         );
     }
     Ok(options)
@@ -147,11 +164,15 @@ async fn main() -> ExitCode {
     };
 
     if let Some(dir) = &options.write_tls {
-        match write_local_tls(Path::new(dir)) {
+        let sans: Vec<&str> = options.tls_san.iter().map(String::as_str).collect();
+        match write_local_tls(Path::new(dir), &sans) {
             Ok(paths) => {
                 emit(format!("TLS_CA {}", paths.ca.display()));
+                emit(format!("TLS_CA_KEY {}", paths.ca_key.display()));
                 emit(format!("TLS_CERT {}", paths.cert.display()));
                 emit(format!("TLS_KEY {}", paths.key.display()));
+                emit(format!("TLS_NODE_CERT {}", paths.node_cert.display()));
+                emit(format!("TLS_NODE_KEY {}", paths.node_key.display()));
                 return ExitCode::SUCCESS;
             }
             Err(err) => {
@@ -161,6 +182,16 @@ async fn main() -> ExitCode {
         }
     }
 
+    let ca_pem = match read_pem_file(
+        Path::new(options.tls_ca.as_deref().unwrap_or_default()),
+        MAX_PEM_BYTES,
+    ) {
+        Ok(pem) => pem,
+        Err(err) => {
+            emit(format!("RESULT FAIL {err}"));
+            return ExitCode::from(1);
+        }
+    };
     let cert_pem = match read_pem_file(
         Path::new(options.tls_cert.as_deref().unwrap_or_default()),
         MAX_PEM_BYTES,
@@ -203,7 +234,10 @@ async fn main() -> ExitCode {
     };
 
     let identity = tonic::transport::Identity::from_pem(cert_pem, key_pem);
-    let tls = tonic::transport::ServerTlsConfig::new().identity(identity);
+    let client_ca = tonic::transport::Certificate::from_pem(ca_pem);
+    let tls = tonic::transport::ServerTlsConfig::new()
+        .identity(identity)
+        .client_ca_root(client_ca);
     let mut builder = match tonic::transport::Server::builder().tls_config(tls) {
         Ok(builder) => builder,
         Err(err) => {

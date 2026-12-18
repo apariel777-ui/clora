@@ -1,7 +1,7 @@
 //! Checks for payload/resource limits and local TLS material generation.
 
 use clor_core::{HardwareCapabilities, NodeRegistration, Priority, Resources, TaskOperation};
-use transport::tls::{generate_local_tls, write_local_tls};
+use transport::tls::{generate_local_tls, issue_node_tls, read_pem_file, write_local_tls};
 use transport::{
     assignment_to_proto, result_to_proto, Limits, NetworkTransport, TaskAssignment, Transport,
 };
@@ -152,16 +152,52 @@ fn network_transport_rejects_oversized_assignment_before_sending() {
 
 #[test]
 fn generated_tls_material_contains_ca_and_server_certificate() {
-    let bundle = generate_local_tls(&[]).expect("TLS material is generated");
+    let bundle = generate_local_tls(&["worker.example", "10.0.0.5"]).expect("TLS material is generated");
     assert!(bundle.ca_pem.contains("BEGIN CERTIFICATE"));
+    assert!(bundle.ca_key_pem.contains("PRIVATE KEY"));
     assert!(bundle.cert_pem.contains("BEGIN CERTIFICATE"));
     assert!(bundle.key_pem.contains("PRIVATE KEY"));
+    assert!(bundle.node_cert_pem.contains("BEGIN CERTIFICATE"));
+    assert!(bundle.node_key_pem.contains("PRIVATE KEY"));
+
+    // The CA key can issue another node certificate.
+    let node = issue_node_tls(&bundle.ca_pem, &bundle.ca_key_pem, "worker-extra")
+        .expect("node certificate is issued");
+    assert!(node.cert_pem.contains("BEGIN CERTIFICATE"));
+    assert!(node.key_pem.contains("PRIVATE KEY"));
 
     let dir = std::env::temp_dir().join(format!("clor-tls-unit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let paths = write_local_tls(&dir).expect("TLS files are written");
+    let paths = write_local_tls(&dir, &["worker.example"]).expect("TLS files are written");
     assert!(paths.ca.is_file());
+    assert!(paths.ca_key.is_file());
     assert!(paths.cert.is_file());
     assert!(paths.key.is_file());
+    assert!(paths.node_cert.is_file());
+    assert!(paths.node_key.is_file());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for key in [&paths.ca_key, &paths.key, &paths.node_key] {
+            let mode = std::fs::metadata(key).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{} must be 0600", key.display());
+        }
+    }
+
+    // Existing files are never overwritten.
+    match write_local_tls(&dir, &[]) {
+        Err(transport::tls::TlsError::AlreadyExists(_)) => {}
+        Err(other) => panic!("expected AlreadyExists, got {other}"),
+        Ok(_) => panic!("existing TLS files must not be overwritten"),
+    }
+
+    // read_pem_file rejects empty files.
+    let empty = dir.join("empty.pem");
+    std::fs::write(&empty, "").unwrap();
+    assert!(matches!(
+        read_pem_file(&empty, 1024),
+        Err(transport::tls::TlsError::Empty(_))
+    ));
     let _ = std::fs::remove_dir_all(&dir);
 }

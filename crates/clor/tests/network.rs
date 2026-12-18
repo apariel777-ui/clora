@@ -23,25 +23,26 @@ struct TestTls {
     ca: PathBuf,
     cert: PathBuf,
     key: PathBuf,
+    node_cert: PathBuf,
+    node_key: PathBuf,
 }
 
 impl TestTls {
     fn new() -> Self {
-        let bundle =
-            transport::tls::generate_local_tls(&[]).expect("local TLS material is generated");
         let dir = std::env::temp_dir().join(format!(
             "clor-tls-test-{}-{}",
             std::process::id(),
             NEXT_TLS_DIR.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir_all(&dir).expect("temp TLS directory is created");
-        let ca = dir.join("ca.pem");
-        let cert = dir.join("server.crt");
-        let key = dir.join("server.key");
-        fs::write(&ca, bundle.ca_pem).expect("CA written");
-        fs::write(&cert, bundle.cert_pem).expect("certificate written");
-        fs::write(&key, bundle.key_pem).expect("key written");
-        Self { dir, ca, cert, key }
+        let paths = transport::tls::write_local_tls(&dir, &[]).expect("local TLS files are written");
+        Self {
+            dir,
+            ca: paths.ca,
+            cert: paths.cert,
+            key: paths.key,
+            node_cert: paths.node_cert,
+            node_key: paths.node_key,
+        }
     }
 
     fn ca(&self) -> &str {
@@ -54,6 +55,14 @@ impl TestTls {
 
     fn key(&self) -> &str {
         self.key.to_str().expect("key path is valid UTF-8")
+    }
+
+    fn node_cert(&self) -> &str {
+        self.node_cert.to_str().expect("node cert path is valid UTF-8")
+    }
+
+    fn node_key(&self) -> &str {
+        self.node_key.to_str().expect("node key path is valid UTF-8")
     }
 }
 
@@ -150,6 +159,8 @@ fn spawn_coordinator(tls: &TestTls, wait_nodes: usize, extra: &[&str]) -> (Proce
         tls.cert(),
         "--tls-key",
         tls.key(),
+        "--tls-ca",
+        tls.ca(),
         "--wait-nodes",
         &wait_nodes.to_string(),
         "--wait-timeout-ms",
@@ -177,10 +188,17 @@ fn spawn_coordinator(tls: &TestTls, wait_nodes: usize, extra: &[&str]) -> (Proce
 }
 
 fn spawn_node(tls: &TestTls, url: &str, name: &str, extra: &[&str]) -> Process {
-    spawn_node_with_ca(url, tls.ca(), name, extra)
+    spawn_node_with_tls(url, tls.ca(), tls.node_cert(), tls.node_key(), name, extra)
 }
 
-fn spawn_node_with_ca(url: &str, ca: &str, name: &str, extra: &[&str]) -> Process {
+fn spawn_node_with_tls(
+    url: &str,
+    ca: &str,
+    cert: &str,
+    key: &str,
+    name: &str,
+    extra: &[&str],
+) -> Process {
     let mut command = Command::new(env!("CARGO_BIN_EXE_clor-node"));
     command.args([
         "--connect",
@@ -189,6 +207,10 @@ fn spawn_node_with_ca(url: &str, ca: &str, name: &str, extra: &[&str]) -> Proces
         TOKEN,
         "--tls-ca",
         ca,
+        "--tls-cert",
+        cert,
+        "--tls-key",
+        key,
         "--name",
         name,
         "--heartbeat-ms",
@@ -269,7 +291,14 @@ fn worker_with_untrusted_ca_cannot_connect_over_tls() {
     let tls = TestTls::new();
     let other_tls = TestTls::new();
     let (mut coordinator, url) = spawn_coordinator(&tls, 1, &[]);
-    let _intruder = spawn_node_with_ca(&url, other_tls.ca(), "untrusted", &[]);
+    let _intruder = spawn_node_with_tls(
+        &url,
+        other_tls.ca(),
+        other_tls.node_cert(),
+        other_tls.node_key(),
+        "untrusted",
+        &[],
+    );
 
     std::thread::sleep(Duration::from_millis(900));
     let lines = coordinator.lines();
@@ -278,6 +307,34 @@ fn worker_with_untrusted_ca_cannot_connect_over_tls() {
             .iter()
             .any(|line| line.starts_with("NODE_REGISTERED ")),
         "a worker that does not trust the coordinator certificate must not register: {lines:#?}"
+    );
+    assert!(!lines.iter().any(|line| line.starts_with("NODE_CONNECTED ")));
+    coordinator.kill();
+}
+
+#[test]
+fn worker_with_untrusted_client_certificate_cannot_connect() {
+    let tls = TestTls::new();
+    let other_tls = TestTls::new();
+    let (mut coordinator, url) = spawn_coordinator(&tls, 1, &[]);
+    // The worker trusts the coordinator CA, but its client certificate is signed
+    // by a different CA, so mutual TLS must reject it.
+    let _intruder = spawn_node_with_tls(
+        &url,
+        tls.ca(),
+        other_tls.node_cert(),
+        other_tls.node_key(),
+        "untrusted-client",
+        &[],
+    );
+
+    std::thread::sleep(Duration::from_millis(900));
+    let lines = coordinator.lines();
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.starts_with("NODE_REGISTERED ")),
+        "a worker with an untrusted client certificate must not register: {lines:#?}"
     );
     assert!(!lines.iter().any(|line| line.starts_with("NODE_CONNECTED ")));
     coordinator.kill();
@@ -452,6 +509,10 @@ fn worker_with_wrong_token_is_rejected() {
         "wrong-token",
         "--tls-ca",
         tls.ca(),
+        "--tls-cert",
+        tls.node_cert(),
+        "--tls-key",
+        tls.node_key(),
         "--name",
         "intruder",
         "--heartbeat-ms",
