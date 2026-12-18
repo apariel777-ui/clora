@@ -2,15 +2,18 @@ syntax = "proto3";
 
 package clor.v1;
 
-// Wire contract between CLOR and participating nodes. V0.1 generates the Tonic
-// client/server scaffolding and message conversions; it executes on the in-process
-// transport. Production network execution, TLS and authentication are later milestones.
+// Wire contract between CLOR and participating nodes. V0.2 executes over real gRPC
+// streams: nodes register with ClorControl, then open a long-lived bidirectional
+// channel. CLOR sends task assignments on the channel; nodes send heartbeats and
+// structured task reports back on the same channel.
 
 service ClorControl {
   rpc RegisterNode(RegisterNodeRequest) returns (RegisterNodeResponse);
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
   rpc ReportUpdate(TaskUpdate) returns (UpdateAck);
   rpc SubmitResult(TaskResultMessage) returns (ResultAck);
+  // Long-lived bidirectional channel: node -> coordinator reports, coordinator -> node work.
+  rpc OpenChannel(stream NodeMessage) returns (stream CoordinatorMessage);
 }
 
 service NodeExecutor {
@@ -123,4 +126,50 @@ message ResultAck {
   bool accepted = 1;
   bool duplicate = 2;
   string message = 3;
+}
+
+// ---- Streaming channel messages ----
+
+message ChannelHello {
+  string auth_token = 1;
+  string node_id = 2;
+}
+
+message TaskStartedMessage {
+  string task_id = 1;
+  uint32 attempt = 2;
+  string node_id = 3;
+}
+
+message TaskFailedMessage {
+  string task_id = 1;
+  uint32 attempt = 2;
+  string node_id = 3;
+  string error = 4;
+}
+
+// Sent by the node after all result deliveries for an attempt, so CLOR can close
+// that attempt's report stream (including any duplicate deliveries).
+message TaskFinishedMessage {
+  string task_id = 1;
+  uint32 attempt = 2;
+  string node_id = 3;
+}
+
+message NodeMessage {
+  oneof payload {
+    ChannelHello hello = 1;
+    HeartbeatRequest heartbeat = 2;
+    TaskStartedMessage started = 3;
+    TaskResultMessage result = 4;
+    TaskFailedMessage failed = 5;
+    TaskFinishedMessage finished = 6;
+  }
+}
+
+message CoordinatorMessage {
+  oneof payload {
+    TaskAssignmentMessage assignment = 1;
+    CancelTaskRequest cancel = 2;
+  }
 }

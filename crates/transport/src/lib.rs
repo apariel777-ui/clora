@@ -1,7 +1,15 @@
 //! Communication boundary between CLOR and nodes.
 //!
-//! V0.1 defines the transport trait, message types, and Tonic/Protobuf wire types.
-//! The simulator supplies the in-process transport. Network gRPC transport is a later milestone.
+//! Defines the transport trait, message types, Tonic/Protobuf wire types, and the
+//! coordinator-side `NetworkTransport` used for gRPC node connections. The simulator
+//! still supplies an in-process transport for V0.1 acceptance tests.
+
+pub mod limits;
+pub mod network;
+pub mod tls;
+
+pub use limits::Limits;
+pub use network::NetworkTransport;
 
 use async_trait::async_trait;
 use clor_core::{
@@ -13,9 +21,9 @@ use std::collections::BTreeMap;
 use std::pin::Pin;
 use thiserror::Error;
 
-// Generated Tonic stubs return `Result<_, tonic::Status>`. Suppress the large-error lint
-// for generated code without changing the generated signatures.
-#[allow(clippy::result_large_err)]
+// Generated Tonic stubs return `Result<_, tonic::Status>`, and generated protobuf
+// enums carry large message variants. Suppress those lints for generated code only.
+#[allow(clippy::result_large_err, clippy::large_enum_variant)]
 pub mod proto {
     tonic::include_proto!("clor.v1");
 }

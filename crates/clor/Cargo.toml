@@ -3,6 +3,18 @@ name = "clor"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "clor"
+path = "src/main.rs"
+
+[[bin]]
+name = "clor-coordinator"
+path = "src/bin/clor-coordinator.rs"
+
+[[bin]]
+name = "clor-node"
+path = "src/bin/clor-node.rs"
+
 [dependencies]
 clor-core = { path = "../clor-core" }
 node-registry = { path = "../node-registry" }
@@ -16,5 +28,7 @@ node-agent = { path = "../node-agent" }
 futures-util.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true }
+tokio-stream.workspace = true
+tonic.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

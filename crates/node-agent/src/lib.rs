@@ -1,7 +1,13 @@
 //! Runs on participating nodes: registers with CLOR, validates assignments and executes
 //! them in an isolated execution context (separate future, panic boundary, owned inputs).
+//! `network` adds the real gRPC node runtime used by separate node processes.
 //!
-//! V0.1 isolation is logical (in-process). OS/container sandboxing is a later milestone.
+//! V0.2 isolation is logical (owned inputs, panic boundary, separate process).
+//! OS/container sandboxing is a later milestone.
+
+pub mod network;
+
+pub use network::{NodeConfig, NodeRuntime};
 
 use clor_core::{
     DataValue, ExecutionMetadata, HardwareCapabilities, NodeId, NodeRegistration, Resources,
@@ -22,6 +28,8 @@ use transport::TaskAssignment;
 pub enum AgentError {
     #[error("registration failed: {0}")]
     Registry(#[from] RegistryError),
+    #[error("coordinator rejected this node: {0}")]
+    Rejected(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,10 +170,20 @@ impl NodeAgent {
     }
 
     pub fn from_record(record: NodeRecord, policy: NodePolicy) -> Self {
+        Self::from_identity(record.id, record.name, record.capabilities, policy)
+    }
+
+    /// Build an agent around the identity assigned by a remote coordinator.
+    pub fn from_identity(
+        node_id: NodeId,
+        name: impl Into<String>,
+        capabilities: HardwareCapabilities,
+        policy: NodePolicy,
+    ) -> Self {
         Self {
-            node_id: record.id,
-            name: record.name,
-            capabilities: record.capabilities,
+            node_id,
+            name: name.into(),
+            capabilities,
             policy,
         }
     }

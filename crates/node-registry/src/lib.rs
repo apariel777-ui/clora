@@ -42,6 +42,8 @@ pub struct NodeRecord {
     pub health: NodeHealth,
     pub availability: NodeAvailability,
     pub last_heartbeat: u64,
+    /// Available resources reported with the most recent heartbeat, if any.
+    pub reported_available: Option<Resources>,
     allocations: BTreeMap<TaskId, Resources>,
 }
 
@@ -147,6 +149,7 @@ impl NodeRegistry {
             health: NodeHealth::Healthy,
             availability: NodeAvailability::Available,
             last_heartbeat: 0,
+            reported_available: None,
             allocations: BTreeMap::new(),
         };
         state.nodes.insert(id, record.clone());
@@ -287,6 +290,22 @@ impl NodeRegistry {
             .get_mut(node_id)
             .ok_or_else(|| RegistryError::NodeNotFound(node_id.clone()))?;
         node.last_heartbeat = node.last_heartbeat.saturating_add(1);
+        Ok(node.clone())
+    }
+
+    /// Record a heartbeat that also reports the node's available resources.
+    pub async fn record_heartbeat_with_resources(
+        &self,
+        node_id: &NodeId,
+        available: Resources,
+    ) -> Result<NodeRecord, RegistryError> {
+        let mut state = self.inner.write().await;
+        let node = state
+            .nodes
+            .get_mut(node_id)
+            .ok_or_else(|| RegistryError::NodeNotFound(node_id.clone()))?;
+        node.last_heartbeat = node.last_heartbeat.saturating_add(1);
+        node.reported_available = Some(available);
         Ok(node.clone())
     }
 }

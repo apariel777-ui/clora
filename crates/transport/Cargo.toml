@@ -8,8 +8,10 @@ clor-core = { path = "../clor-core" }
 async-trait.workspace = true
 futures-core.workspace = true
 prost.workspace = true
+rcgen.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 tonic.workspace = true
 
 [build-dependencies]
