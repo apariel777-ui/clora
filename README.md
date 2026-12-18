@@ -159,3 +159,6 @@ Not implemented yet:
 - Per-node credentials or certificate revocation beyond the pre-shared token and local CA.
 - OS/container sandboxing for node execution. Node isolation is logical (owned inputs, panic boundary, separate process) and the coordinator enforces task deadlines, but a node process still has the permissions of its OS user.
 - Cross-machine deployment with public certificates. The local CA and `--write-tls` flow are intended for trusted local clusters; use your own CA and keep the CA key and private keys protected before connecting remote hosts.
+
+
+Experimental, not ready for use. CLOR V0.2 is under active development. Do not run it on machines or data you care about. Security features such as node authentication are not finished.
